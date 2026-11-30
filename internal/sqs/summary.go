@@ -87,10 +87,11 @@ func (s *Service) DeleteByID(name, id string) error {
 	return errInvalidParameter("No message with id " + id + " in queue " + name + ".")
 }
 
-// Redrive moves every message of the dead-letter queue dlq back to source, a
-// queue whose redrive policy names dlq, as StartMessageMoveTask does: each
-// arrives as a new message, visible at once and never received. It returns
-// how many it moved.
+// Redrive moves the available messages of the dead-letter queue dlq back to
+// source, a queue whose redrive policy names dlq, as StartMessageMoveTask
+// does: each arrives as a new message, visible at once and never received,
+// and in-flight messages stay in dlq. The move is recorded as a completed
+// message move task of dlq. It returns how many messages it moved.
 func (s *Service) Redrive(dlq, source string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -105,24 +106,46 @@ func (s *Service) Redrive(dlq, source string) (int, error) {
 	if to.cfg.redrive == nil || to.cfg.redrive.target != dlq {
 		return 0, errInvalidParameter("Queue " + source + " does not send its failed messages to " + dlq + ".")
 	}
-	now := s.clock.Now()
-	moved := 0
+	_, moved, err := s.moveMessagesLocked(from, s.arn(to.name), nil, func(*message) (*queue, error) { return to, nil })
+	return moved, err
+}
+
+// redriveMessagesLocked moves every available message of from to the queue
+// chosen by resolveDest, clearing delivery state so each arrives as a fresh
+// message. As in SQS, a message whose visibility timeout (or delay) is still
+// running stays in from, so a consumer processing it keeps a valid receipt
+// handle. Destinations are resolved before any queue is mutated so errors are
+// atomic.
+func (s *Service) redriveMessagesLocked(from *queue, resolveDest func(*message) (*queue, error), now time.Time) (int, error) {
+	type move struct {
+		msg *message
+		to  *queue
+	}
+	var moves []move
 	for _, m := range from.messages {
-		if m.deleted {
+		if m.deleted || m.visibleAt.After(now) {
 			continue
 		}
-		c := *m
+		to, err := resolveDest(m)
+		if err != nil {
+			return 0, err
+		}
+		moves = append(moves, move{msg: m, to: to})
+	}
+	woken := make(map[*queue]bool)
+	for _, mv := range moves {
+		c := *mv.msg
 		c.receipt, c.deadLetterSource, c.receiveCount = "", "", 0
 		c.firstReceivedAt, c.visibleAt, c.deleted = time.Time{}, now, false
-		if to.cfg.fifo {
-			c.sequence = to.fifo.nextSequence()
+		if mv.to.cfg.fifo {
+			c.sequence = mv.to.fifo.nextSequence()
 		}
-		to.append(&c)
-		moved++
+		mv.to.append(&c)
+		from.remove(mv.msg)
+		woken[mv.to] = true
 	}
-	from.clearMessages()
-	if moved > 0 {
-		wake(to)
+	for q := range woken {
+		wake(q)
 	}
-	return moved, nil
+	return len(moves), nil
 }

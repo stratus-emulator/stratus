@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stratus-emulator/stratus/internal/manifest"
 	"github.com/stratus-emulator/stratus/internal/s3"
@@ -311,5 +312,67 @@ func TestUIBucketDetailShowsTags(t *testing.T) {
 	code, page = get(t, ts.URL+"/_stratus/ui/s3/files")
 	if code != http.StatusOK || !strings.Contains(page, "<div><code>env</code> = <code>prod</code></div><div><code>team</code> = <code>core</code></div>") {
 		t.Fatalf("tagged bucket detail = %d, without sorted tags in page", code)
+	}
+}
+
+func TestUIQueueDetailShowsMoveTasks(t *testing.T) {
+	srv, ts := newUIServer(t)
+	q := srv.targets.SQS
+	if err := q.CreateQueue("jobs-dlq", nil); err != nil {
+		t.Fatalf("CreateQueue: %v", err)
+	}
+	attrs, err := q.Attributes("jobs-dlq")
+	if err != nil {
+		t.Fatalf("Attributes: %v", err)
+	}
+	dlqARN := attrs["QueueArn"]
+	if err := q.SetAttributes("jobs", map[string]string{
+		"RedrivePolicy": `{"deadLetterTargetArn":"` + dlqARN + `","maxReceiveCount":"3"}`,
+	}); err != nil {
+		t.Fatalf("SetAttributes: %v", err)
+	}
+	code, page := get(t, ts.URL+"/_stratus/ui/sqs/jobs-dlq")
+	if code != http.StatusOK || !strings.Contains(page, "<dt>Message move tasks</dt><dd>None</dd>") {
+		t.Fatalf("initial DLQ detail = %d, without empty Message move tasks row", code)
+	}
+
+	// A redrive from the panel is a move task too, and leaves in-flight
+	// messages in the DLQ.
+	for _, body := range []string{"held", "poison"} {
+		if _, err := q.Send("jobs-dlq", sqs.SendInput{Body: body}); err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+	}
+	visibility := time.Minute
+	if got, err := q.Receive(t.Context(), "jobs-dlq", sqs.ReceiveInput{Visibility: &visibility}); err != nil || len(got) != 1 {
+		t.Fatalf("Receive = %+v, %v", got, err)
+	}
+	code, body := uiPost(t, ts.URL+"/_stratus/ui/sqs/jobs-dlq/redrive", url.Values{"source": {"jobs"}}, true)
+	if code != http.StatusOK || !strings.Contains(body, "Moved 1 messages back to jobs.") {
+		t.Fatalf("redrive = %d, body without the notice", code)
+	}
+	if _, err := q.StartMessageMoveTask(dlqARN, "", nil); err != nil {
+		t.Fatalf("StartMessageMoveTask: %v", err)
+	}
+	tasks, err := q.ListMessageMoveTasks(dlqARN, nil)
+	if err != nil || len(tasks) != 1 || tasks[0].Status != "COMPLETED" {
+		t.Fatalf("ListMessageMoveTasks = %+v, %v", tasks, err)
+	}
+
+	code, page = get(t, ts.URL+"/_stratus/ui/sqs/jobs-dlq")
+	for _, want := range []string{
+		"<th>Started</th><th>Status</th><th>Destination</th><th class=\"n\">Messages moved</th>",
+		"<td>Completed</td><td>original sources</td><td class=\"n\">0</td>",
+		"<td>Completed</td><td><a href=\"/_stratus/ui/sqs/jobs\">jobs</a></td><td class=\"n\">1</td>",
+	} {
+		if code != http.StatusOK || !strings.Contains(page, want) {
+			t.Errorf("DLQ detail = %d, without %q", code, want)
+		}
+	}
+	if strings.Index(page, "original sources") > strings.Index(page, "\">jobs</a></td>") {
+		t.Errorf("move tasks are not shown newest first")
+	}
+	if _, page := get(t, ts.URL+"/_stratus/ui/sqs/jobs"); strings.Contains(page, "Message move tasks") {
+		t.Errorf("a queue that is no DLQ shows a Message move tasks row")
 	}
 }

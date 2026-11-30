@@ -44,7 +44,9 @@ function editing() {
 {{if eq .Kind "queue"}}{{with .Queue}}
   <dl>{{range .Attributes}}<div><dt>{{.Name}}</dt><dd>{{.Value}}</dd></div>{{end}}
   {{if .DLQ}}<div><dt>Dead-letter queue</dt><dd><a href="/_stratus/ui/sqs/{{.DLQ}}">{{.DLQ}}</a> after {{.MaxReceives}} receives</dd></div>{{end}}
-  {{if .Sources}}<div><dt>Receives failed messages of</dt><dd>{{range $i, $s := .Sources}}{{if $i}}, {{end}}<a href="/_stratus/ui/sqs/{{$s}}">{{$s}}</a>{{end}}</dd></div>{{end}}</dl>
+  {{if .Sources}}<div><dt>Receives failed messages of</dt><dd>{{range $i, $s := .Sources}}{{if $i}}, {{end}}<a href="/_stratus/ui/sqs/{{$s}}">{{$s}}</a>{{end}}</dd></div>{{end}}
+  {{if or .Sources .MoveTasks}}<div><dt>Message move tasks</dt><dd>{{if .MoveTasks}}<div class="scroll"><table><tr><th>Started</th><th>Status</th><th>Destination</th><th class="n">Messages moved</th></tr>
+  {{range .MoveTasks}}<tr><td>{{time .Started}}</td><td>{{enum .Status}}</td><td>{{if .Destination}}<a href="/_stratus/ui/sqs/{{.Destination}}">{{.Destination}}</a>{{else}}original sources{{end}}</td><td class="n">{{.Moved}}</td></tr>{{end}}</table></div>{{else}}None{{end}}</dd></div>{{end}}</dl>
 {{end}}{{end}}
 {{if eq .Kind "stream"}}{{with .Stream}}
   <dl><div><dt>Capacity mode</dt><dd>{{enum .Mode}}</dd></div><div><dt>Retention</dt><dd>{{retention .RetentionHours}}</dd></div>
@@ -115,7 +117,7 @@ function editing() {
     {{if hasSuffix .Name ".fifo"}}{{template "field" (field "group" "Message group" "required")}}{{template "field" (field "dedup" "Deduplication id" "hint=Not needed with content-based deduplication")}}{{end}}</div>
     <button>Send</button></form>
   {{with .Queue}}{{if .Sources}}<form class="op" hx-post="{{$.Self}}/redrive" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters" hx-confirm="Move every message of {{$.Name}} back to the chosen queue?">
-    <h3>Redrive</h3><p>Move every message of this dead-letter queue back to a queue that sends failures here. Each arrives as a new message.</p>
+    <h3>Redrive</h3><p>Move every message of this dead-letter queue back to a queue that sends failures here. Each arrives as a new message; in-flight messages stay here.</p>
     {{template "field" (field "source" "Move to" | choose (choices "" .Sources))}}
     <button>Move messages back</button></form>{{end}}{{end}}
   <form class="op" hx-post="{{.Self}}/purge" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters" hx-confirm="Delete every message of {{.Name}}?">

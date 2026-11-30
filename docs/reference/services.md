@@ -13,16 +13,25 @@ reporting.
 
 JSON protocol (current SDKs) and query protocol (older SDKs and tools).
 
-`ChangeMessageVisibility` · `ChangeMessageVisibilityBatch` · `CreateQueue` · `DeleteMessage` ·
-`DeleteMessageBatch` · `DeleteQueue` · `GetQueueAttributes` · `GetQueueUrl` ·
-`ListDeadLetterSourceQueues` · `ListQueues` · `ListQueueTags` · `PurgeQueue` · `ReceiveMessage` ·
-`SendMessage` · `SendMessageBatch` · `SetQueueAttributes` · `TagQueue` · `UntagQueue`
+`CancelMessageMoveTask` · `ChangeMessageVisibility` · `ChangeMessageVisibilityBatch` ·
+`CreateQueue` · `DeleteMessage` · `DeleteMessageBatch` · `DeleteQueue` · `GetQueueAttributes` ·
+`GetQueueUrl` · `ListDeadLetterSourceQueues` · `ListMessageMoveTasks` · `ListQueues` ·
+`ListQueueTags` · `PurgeQueue` · `ReceiveMessage` · `SendMessage` · `SendMessageBatch` ·
+`SetQueueAttributes` · `StartMessageMoveTask` · `TagQueue` · `UntagQueue`
 
 **Covers:** standard and FIFO queues, delays, visibility timeouts, long polling, message and system
-attributes, dead-letter queues, batches, retention, tags.
+attributes, dead-letter queues, message move tasks, batches, retention, tags.
 
-**Not emulated:** message move tasks (`StartMessageMoveTask`; the [web panel](../guides/web-panel.md)
-can redrive a DLQ), permissions (`AddPermission`).
+**Not emulated:** permissions (`AddPermission`, `RemovePermission`).
+
+**Message move tasks** differ from SQS in a few ways:
+
+- A task moves every available message at once and is recorded as `COMPLETED`; it is never
+  `RUNNING`, so `CancelMessageMoveTask` always answers `ResourceNotFoundException`.
+- `MaxNumberOfMessagesPerSecond` is validated (1 to 500) and reported back, but not applied.
+- In-flight and delayed messages stay in the dead-letter queue, and their receipt handles stay
+  valid; a later task moves them once they are visible again.
+- The last 10 tasks of each queue are kept. A redrive from the web panel is recorded as a task too.
 
 ## Kinesis
 

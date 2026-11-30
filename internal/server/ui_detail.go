@@ -73,6 +73,16 @@ type queueInfo struct {
 	DLQ         string   // the queue this one sends failed messages to
 	MaxReceives string   // receives before a message moves to the DLQ
 	Sources     []string // the queues that send their failed messages here
+	MoveTasks   []moveTaskRow
+}
+
+// moveTaskRow is a message move task of a dead-letter queue, as its page
+// shows it.
+type moveTaskRow struct {
+	Started     time.Time
+	Status      string
+	Destination string // the queue moved to; empty for each message's original source
+	Moved       int64
 }
 
 type attribute struct{ Name, Value string }
@@ -150,6 +160,17 @@ func (s *Server) loadQueue(p *detailPage, _ *http.Request) error {
 	info.Sources, _, _ = s.targets.SQS.ListDeadLetterSourceQueues(p.Name, 1000, "")
 	for i, u := range info.Sources {
 		info.Sources[i] = path.Base(u)
+	}
+	tasks, err := s.targets.SQS.MoveTasks(p.Name)
+	if err != nil {
+		return err
+	}
+	for _, t := range tasks {
+		row := moveTaskRow{Started: time.UnixMilli(t.StartedTimestamp), Status: t.Status, Moved: t.ApproximateNumberOfMessagesMoved}
+		if t.DestinationArn != "" {
+			row.Destination = t.DestinationArn[strings.LastIndex(t.DestinationArn, ":")+1:]
+		}
+		info.MoveTasks = append(info.MoveTasks, row)
 	}
 	p.Queue = info
 	msgs, matched, err := s.targets.SQS.Peek(p.Name, p.F.Q, maxShown)
