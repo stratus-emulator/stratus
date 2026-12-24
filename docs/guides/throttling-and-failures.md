@@ -155,7 +155,7 @@ faults:
 |---|---|---|
 | `service` | the service, by its name in a credential scope: `sqs`, `sns`, `s3`, `dynamodb`, `dynamodbstreams`, `kinesis`, `lambda`, `states`, `events`, `scheduler`, `secretsmanager`, `ssm`, `iam`, `sts`. `stepfunctions`, `eventbridge` and the manifest's section names are understood too. `*` is every service | not allowed |
 | `operation` | the API operation, as IAM names it, without the prefix: `PutItem`, `SendMessage`, `GetObject`, `Invoke`. Case does not matter | every operation |
-| `resource` | a resource the call names: its ARN, a pattern of the ARN with `*`, or its name: a table's, a queue's, a bucket's, a function's. A table's name also matches its indexes, a bucket's its objects; `my-bucket/reports/*` matches the objects under a prefix | every call |
+| `resource` | a resource the call names: its ARN, a pattern of the ARN with `*`, or its name: a table's, a queue's, a bucket's, a function's. A table's name also matches its indexes, a bucket's its objects; `*` wildcards work on non-ARN names and paths too (`my-bucket/reports/*`, `orders/*`, `/app/*`, `db-*`, `job*`) | every call |
 | `account` | the [account](accounts.md) the call acts in, 12 digits | every account |
 
 Of several faults that match a call, the oldest applies. A call that names no resource, such as
