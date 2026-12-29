@@ -89,17 +89,16 @@ func Resources(accesses []Access) []string {
 }
 
 // ResourceMatches reports whether the resource a fault rule names is arn:
-// the ARN itself, a pattern of it with "*" for any run of characters, or
-// the resource's name: the part of the ARN after its account, with or
-// without its type ("table/", "function:"), or one segment of it, so that
-// a table's name also names its indexes and a function's its versions. An
-// S3 bucket's name names its objects too.
+// the ARN itself, its resource part (with or without its type prefix,
+// such as "table/" or "function:"), a trailing "/"-prefixed path, or one
+// segment of it, so that a table's name also names its indexes and a
+// function's its versions. An S3 bucket's name names its objects too, and
+// a non-ARN queue URL matches any "/"-separated suffix. Any form may use
+// "*" as a wildcard for any run of characters, provided a wildcard pattern
+// compared against a typed resource part includes "/" or ":" before "*".
 func ResourceMatches(want, arn string) bool {
-	if want == arn {
+	if matchPattern(want, arn) {
 		return true
-	}
-	if strings.Contains(want, "*") {
-		return wildcard(want, arn)
 	}
 	if strings.HasPrefix(want, "arn:") {
 		return false
@@ -107,21 +106,27 @@ func ResourceMatches(want, arn string) bool {
 	parts := strings.SplitN(arn, ":", 6)
 	if len(parts) < 6 || parts[0] != "arn" {
 		// Not an ARN: a queue URL, or a name.
-		return strings.HasSuffix(arn, "/"+want)
+		return matchSlashSuffix(want, arn, false)
 	}
 	rest := parts[5]
-	if rest == want || strings.HasPrefix(want, "/") && strings.HasSuffix(rest, want) {
+	if matchTypedRest(want, rest) {
+		return true
+	}
+	if strings.HasPrefix(want, "/") && matchSlashSuffix(want, rest, true) {
 		return true
 	}
 	switch parts[2] {
 	case "s3":
 		// An S3 object's ARN starts with its bucket.
 		bucket, _, _ := strings.Cut(rest, "/")
-		return bucket == want
+		return matchPattern(want, bucket)
 	case "secretsmanager":
 		// A secret's ARN ends in "-" and six random characters.
 		if i := len(rest) - 7; i > 0 && rest[i] == '-' {
 			rest = rest[:i]
+			if matchTypedRest(want, rest) {
+				return true
+			}
 		}
 	}
 	// "table/orders/index/by-status" is orders, by-status, orders/index/by-status...
@@ -130,13 +135,48 @@ func ResourceMatches(want, arn string) bool {
 		if i < 0 {
 			return false
 		}
-		if !first && rest[:i] == want {
+		if !first && matchPattern(want, rest[:i]) {
 			return true
 		}
-		if rest = rest[i+1:]; rest == want {
+		if rest = rest[i+1:]; matchPattern(want, rest) {
 			return true
 		}
 	}
+}
+
+func matchTypedRest(want, rest string) bool {
+	if !strings.Contains(want, "*") {
+		return want == rest
+	}
+	prefix, _, _ := strings.Cut(want, "*")
+	if strings.ContainsAny(prefix, "/:") {
+		return wildcard(want, rest)
+	}
+	return false
+}
+
+func matchSlashSuffix(want, s string, includeSlash bool) bool {
+	for off := 0; ; {
+		i := strings.IndexByte(s[off:], '/')
+		if i < 0 {
+			return false
+		}
+		idx := off + i
+		if !includeSlash {
+			idx++
+		}
+		if matchPattern(want, s[idx:]) {
+			return true
+		}
+		off += i + 1
+	}
+}
+
+func matchPattern(want, s string) bool {
+	if strings.Contains(want, "*") {
+		return wildcard(want, s)
+	}
+	return want == s
 }
 
 // wildcard reports whether s matches pattern, in which "*" stands for any

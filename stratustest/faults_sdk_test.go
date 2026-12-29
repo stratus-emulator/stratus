@@ -527,3 +527,31 @@ func getBody(t *testing.T, url string) (int, string) {
 	t.Helper()
 	return get(t, http.DefaultClient, url)
 }
+
+func TestFaultResourceWildcardPatterns(t *testing.T) {
+	srv := stratustest.Start(t, stratustest.WithManifest(faultManifest))
+	ctx := t.Context()
+
+	s3Client := s3.New(s3.Options{Region: stratustest.Region, BaseEndpoint: aws.String(srv.URL), UsePathStyle: true, Credentials: credentials(), RetryMaxAttempts: 1})
+	srv.InjectFault(stratustest.Fault{Service: "s3", Resource: "files/reports/*", Kind: stratustest.FaultThrottling})
+
+	_, err := s3Client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket: aws.String("files"),
+		Key:    aws.String("reports/q1.csv"),
+		Body:   strings.NewReader("ok"),
+	})
+	wantFault(t, "PutObject matching prefix", err, "SlowDown", http.StatusServiceUnavailable)
+
+	if _, err := s3Client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket: aws.String("files"),
+		Key:    aws.String("other/q1.csv"),
+		Body:   strings.NewReader("ok"),
+	}); err != nil {
+		t.Fatalf("PutObject outside prefix: %v", err)
+	}
+
+	ssmClient := ssm.New(ssm.Options{Region: stratustest.Region, BaseEndpoint: aws.String(srv.URL), Credentials: credentials(), RetryMaxAttempts: 1})
+	srv.InjectFault(stratustest.Fault{Service: "ssm", Resource: "/app/*", Kind: stratustest.FaultThrottling})
+	_, err = ssmClient.GetParameter(ctx, &ssm.GetParameterInput{Name: aws.String("/app/url")})
+	wantFault(t, "GetParameter matching /app/*", err, "ThrottlingException", http.StatusBadRequest)
+}
