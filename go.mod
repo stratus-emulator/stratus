@@ -21,7 +21,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/ssm v1.86.4
 	github.com/aws/aws-sdk-go-v2/service/sts v1.57.4
 	github.com/aws/smithy-go v1.33.0
-	github.com/recolabs/gnata v0.6.5
+	github.com/recolabs/gnata v0.6.6
 	go.yaml.in/yaml/v3 v3.0.6
 )
 
